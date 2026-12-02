@@ -1,7 +1,6 @@
 ﻿using CppAst;
-using Il2CppInterop.StructGenerator.Resources;
 
-namespace Il2CppInterop.StructGenerator.Utilities;
+namespace Il2CppInterop.StructGenerator;
 
 internal static class ConversionUtils
 {
@@ -30,6 +29,7 @@ internal static class ConversionUtils
         ["methodPointerType"] = "void*",
         ["Il2CppMethodPointer"] = "void*",
         ["InvokerMethod"] = "void*",
+        ["Il2CppClass_InitDataUnion"] = "void*",
 
         ["TypeIndex"] = "int",
         ["TypeDefinitionIndex"] = "int",
@@ -58,27 +58,22 @@ internal static class ConversionUtils
         ["InteropDataIndex"] = "int",
 
         ["char"] = "byte",
+        ["int8_t"] = "sbyte",
         ["uint8_t"] = "byte",
+        ["int16_t"] = "short",
         ["uint16_t"] = "ushort",
         ["int32_t"] = "int",
         ["uint32_t"] = "uint",
-        ["unsigned int"] = "uint",
+        ["int64_t"] = "long",
         ["uint64_t"] = "ulong",
-        ["size_t"] = "IntPtr"
-    };
+        ["intptr_t"] = "nint",
+        ["uintptr_t"] = "nuint",
+        ["size_t"] = "nint",
 
-    private static readonly string[] SInvalidNames =
-    {
-        "object",
-        "class",
-        "struct",
-        "base"
+        ["unsigned int"] = "uint",
+        ["unsigned long"] = "nuint",
+        ["unsigned long long"] = "ulong",
     };
-
-    public static string NormalizeName(string name)
-    {
-        return SInvalidNames.Contains(name) ? $"_{name}" : name;
-    }
 
     public static string CppTypeToCSharpName(CppType type, out bool needsImport)
     {
@@ -86,25 +81,28 @@ internal static class ConversionUtils
 
         if (type is CppArrayType arrayType)
         {
-            if (arrayType.SizeOf == 0) return "";
-            if (arrayType.SizeOf == 4) return "uint";
-            if (arrayType.SizeOf == 8) return "ulong";
-            return $"{CppTypeToCSharpName(arrayType.ElementType, out needsImport)}*";
+            return arrayType.SizeOf switch
+            {
+                0 => "",
+                4 => "uint",
+                8 => "ulong",
+                _ => $"{CppTypeToCSharpName(arrayType.ElementType, out needsImport)}*"
+            };
         }
 
         if (type is CppClass fieldType && fieldType.ClassKind == CppClassKind.Union) return "void*";
         // Forgive me for my sins
         var oldTypeName = type.GetDisplayName().Replace("const ", string.Empty);
         var ptrCount = oldTypeName.Count(x => x == '*');
-        if (ptrCount == 0 && Config.ClassToGenerator.ContainsKey(oldTypeName))
+        if (ptrCount == 0 && Config.ClassNames.Contains(oldTypeName))
             needsImport = true;
 
         string ptrs = new('*', ptrCount);
-        oldTypeName = oldTypeName.Replace("*", string.Empty);
-        if (STypeRenames.ContainsKey(oldTypeName))
-            oldTypeName = STypeRenames[oldTypeName];
+        oldTypeName = oldTypeName.Replace("*", string.Empty).Trim();
+        if (STypeRenames.TryGetValue(oldTypeName, out var renamed))
+            oldTypeName = renamed;
         return STypeConversions.TryGetValue(oldTypeName, out var converted)
-            ? $"{converted!}{ptrs}"
+            ? $"{converted}{ptrs}"
             : $"{oldTypeName}{ptrs}";
     }
 }
