@@ -32,7 +32,7 @@ internal abstract class VersionSpecificGenerator
         HandlerGenerator.HandlerClass.NestedElements.Add(WrapperGenerator.WrapperClass);
     }
 
-    public string Namespace => $"Il2CppInterop.Runtime.Structs.VersionSpecific.{GeneratorName}";
+    public string Namespace => $"Il2CppInterop.Runtime.Runtime.VersionSpecific.{GeneratorName}";
     public abstract string GeneratorName { get; }
     public string HandlerName => $"Native{GeneratorName}StructHandler_{MetadataSuffix}";
     public string HandlerInterface => $"INative{GeneratorName}StructHandler";
