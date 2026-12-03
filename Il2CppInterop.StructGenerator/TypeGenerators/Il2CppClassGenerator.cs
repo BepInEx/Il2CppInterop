@@ -59,7 +59,7 @@ internal class Il2CppClassGenerator : VersionSpecificGenerator
             return [
                 new CodeGenProperty("VirtualInvokeData*", ElementProtection.Public, "VTable")
                 {
-                    ImmediateGet = $"(VirtualInvokeData*)nint.Add(Pointer, sizeof({NativeStructGenerator.NativeStruct.Name}))",
+                    ImmediateGet = $"(VirtualInvokeData*)System.IntPtr.Add(Pointer, sizeof({NativeStructGenerator.NativeStruct.Name}))",
                     IsUnsafe = true
                 },
                 new CodeGenProperty($"{NativeStub}*", ElementProtection.Public, "ClassPointer")

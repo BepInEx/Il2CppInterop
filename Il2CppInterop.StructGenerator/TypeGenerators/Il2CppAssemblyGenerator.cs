@@ -25,7 +25,7 @@ internal class Il2CppAssemblyGenerator : VersionSpecificGenerator
             },
             SetMethod = new CodeGenMethod("void", ElementProtection.Private, "set")
             {
-                ImmediateReturn = $"_->aname = *({GetNativeField("aname")!.Type}*)Name.AssemblyNamePointer"
+                ImmediateReturn = $"_->aname = *({GetNativeField("aname")!.Type}*)value.AssemblyNamePointer"
             }
         }
     ];
