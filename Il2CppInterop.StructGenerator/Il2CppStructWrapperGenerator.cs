@@ -276,7 +276,7 @@ public static partial class Il2CppStructWrapperGenerator
 
     private static bool TryGetMetadataVersion(string headerText, out int metadataVersion)
     {
-        var match = MetadataVersionRegex.Match(headerText);
+        var match = MetadataVersionRegex().Match(headerText);
         if (match.Success)
         {
             return int.TryParse(match.Groups[1].Value, out metadataVersion);
@@ -289,5 +289,5 @@ public static partial class Il2CppStructWrapperGenerator
     }
 
     [GeneratedRegex(@"const int METADATA_VERSION = ([0-9]+);")]
-    private static partial Regex MetadataVersionRegex { get; }
+    private static partial Regex MetadataVersionRegex();
 }
