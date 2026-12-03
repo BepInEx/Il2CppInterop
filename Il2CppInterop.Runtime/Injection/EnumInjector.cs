@@ -8,12 +8,12 @@ using Il2CppInterop.Common;
 using Il2CppInterop.Runtime.Runtime;
 using Il2CppInterop.Runtime.Runtime.VersionSpecific.Class;
 using Il2CppInterop.Runtime.Runtime.VersionSpecific.Type;
-using RuntimeType = Il2CppSystem.RuntimeType;
 using Microsoft.Extensions.Logging;
 using ArgumentException = System.ArgumentException;
 using Convert = System.Convert;
 using Enum = System.Enum;
 using IntPtr = System.IntPtr;
+using RuntimeType = Il2CppSystem.RuntimeType;
 using Type = System.Type;
 
 namespace Il2CppInterop.Runtime.Injection;
