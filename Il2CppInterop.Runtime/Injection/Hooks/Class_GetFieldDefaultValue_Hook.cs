@@ -30,7 +30,7 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
                 type = wrappedElementClass.ByValArg.TypePointer;
                 return (byte*)newDefaultPtr;
             }
-            return Original(field, out type);
+            return Original(EnumInjector.ResolveRelocatedField(field), out type);
         }
 
         private static readonly MemoryUtils.SignatureDefinition[] s_Signatures =

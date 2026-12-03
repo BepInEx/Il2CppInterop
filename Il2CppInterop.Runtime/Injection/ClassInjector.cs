@@ -60,6 +60,11 @@ public class RegisterTypeOptions
     public static readonly RegisterTypeOptions Default = new();
 
     public bool LogSuccess { get; init; } = true;
+    /// <summary>
+    /// Calls the nearest native base class's declared parameterless constructor, if present,
+    /// after the managed wrapper is attached. Disable this if the wrapper initializes native state itself.
+    /// </summary>
+    public bool CallNativeBaseConstructor { get; init; } = true;
     public Func<Type, Type[]>? InterfacesResolver { get; init; } = null;
     public Il2CppInterfaceCollection? Interfaces { get; init; } = null;
 }
@@ -74,6 +79,7 @@ public static unsafe partial class ClassInjector
         InflatedMethodFromContextDictionary = new();
 
     private static readonly ConcurrentDictionary<string, Delegate> InvokerCache = new();
+    private static readonly ConcurrentDictionary<IntPtr, IntPtr> NativeBaseConstructors = new();
 
     private static readonly ConcurrentDictionary<(Type type, FieldAttributes attrs), IntPtr>
         _injectedFieldTypes = new();
@@ -85,12 +91,17 @@ public static unsafe partial class ClassInjector
         var pointer = obj.Pointer;
         var handle = GCHandle.Alloc(obj, GCHandleType.Normal);
         AssignGcHandle(pointer, handle);
+        if (NativeBaseConstructors.TryGetValue(IL2CPP.il2cpp_object_get_class(pointer), out var constructor))
+        {
+            var exception = IntPtr.Zero;
+            IL2CPP.il2cpp_runtime_invoke(constructor, pointer, null, ref exception);
+            Il2CppException.RaiseExceptionIfNecessary(exception);
+        }
     }
 
     public static IntPtr DerivedConstructorPointer<T>()
     {
-        return IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<T>
-            .NativeClassPtr); // todo: consider calling base constructor
+        return IL2CPP.il2cpp_object_new(Il2CppClassPointerStore<T>.NativeClassPtr);
     }
 
     public static void DerivedConstructorBody(Il2CppObjectBase objectBase)
@@ -107,8 +118,7 @@ public static unsafe partial class ClassInjector
                     new[] { typeof(Il2CppObjectBase), typeof(string) }, Array.Empty<ParameterModifier>())
                 .Invoke(new object[] { objectBase, field.Name })
             );
-        var ownGcHandle = GCHandle.Alloc(objectBase, GCHandleType.Normal);
-        AssignGcHandle(objectBase.Pointer, ownGcHandle);
+        ProcessNewObject(objectBase);
     }
 
     public static void AssignGcHandle(IntPtr pointer, GCHandle gcHandle)
@@ -162,6 +172,9 @@ public static unsafe partial class ClassInjector
 
     public static void RegisterTypeInIl2Cpp(Type type, RegisterTypeOptions options)
     {
+        if (type == null)
+            throw new ArgumentException("Type argument cannot be null");
+
         var interfaces = options.Interfaces;
         if (interfaces == null)
         {
@@ -169,9 +182,6 @@ public static unsafe partial class ClassInjector
             interfaces = interfacesAttribute?.Interfaces ??
                          options.InterfacesResolver?.Invoke(type) ?? Array.Empty<Type>();
         }
-
-        if (type == null)
-            throw new ArgumentException("Type argument cannot be null");
 
         if (type.IsGenericType || type.IsGenericTypeDefinition)
             throw new ArgumentException($"Type {type} is generic and can't be used in il2cpp");
@@ -213,6 +223,18 @@ public static unsafe partial class ClassInjector
         if (interfaces.Any(i => (i.Flags & Il2CppClassAttributes.TYPE_ATTRIBUTE_INTERFACE) == 0))
             throw new ArgumentException($"Some of the interfaces in {interfaces} are not interfaces");
 
+        var nativeBaseConstructor = IntPtr.Zero;
+        if (options.CallNativeBaseConstructor)
+        {
+            var nativeBase = baseClassPointer;
+            while (RuntimeSpecificsStore.IsInjected(nativeBase.Pointer))
+                nativeBase = UnityVersionHandler.Wrap(nativeBase.Parent);
+            nativeBaseConstructor = IL2CPP.il2cpp_class_get_method_from_name(nativeBase.Pointer, ".ctor", 0);
+            if (nativeBaseConstructor != IntPtr.Zero &&
+                IL2CPP.il2cpp_method_get_class(nativeBaseConstructor) != nativeBase.Pointer)
+                nativeBaseConstructor = IntPtr.Zero;
+        }
+
         lock (InjectedTypes)
         {
             if (!InjectedTypes.Add(type.FullName))
@@ -221,7 +243,16 @@ public static unsafe partial class ClassInjector
         }
 
         var interfaceFunctionCount = interfaces.Sum(i => i.MethodCount);
-        var classPointer = UnityVersionHandler.NewClass(baseClassPointer.VtableCount + interfaceFunctionCount);
+        var eligibleMethods = type
+            .GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+            .Where(IsMethodEligible)
+            .ToArray();
+        var newAbstractMethods = eligibleMethods
+            .Where(method => method.IsAbstract && method.GetBaseDefinition() == method)
+            .ToArray();
+        var vtableCount = checked((ushort)(baseClassPointer.VtableCount + interfaceFunctionCount +
+                                           newAbstractMethods.Length));
+        var classPointer = UnityVersionHandler.NewClass(vtableCount);
 
         classPointer.Image = InjectorHelpers.InjectedImage.ImagePointer;
         classPointer.Parent = baseClassPointer.ClassPointer;
@@ -232,6 +263,8 @@ public static unsafe partial class ClassInjector
         classPointer.Initialized = true;
         classPointer.InitializedAndNoError = true;
         classPointer.SizeInited = true;
+        // With no GC descriptor, IL2CPP uses scanned allocation for objects with references.
+        classPointer.HasReferences = baseClassPointer.HasReferences;
         classPointer.HasFinalize = true;
         classPointer.IsVtableInitialized = true;
 
@@ -243,7 +276,10 @@ public static unsafe partial class ClassInjector
 
         classPointer.Flags = baseClassPointer.Flags; // todo: adjust flags?
 
-        if (!type.IsAbstract) classPointer.Flags &= ~Il2CppClassAttributes.TYPE_ATTRIBUTE_ABSTRACT;
+        if (type.IsAbstract)
+            classPointer.Flags |= Il2CppClassAttributes.TYPE_ATTRIBUTE_ABSTRACT;
+        else
+            classPointer.Flags &= ~Il2CppClassAttributes.TYPE_ATTRIBUTE_ABSTRACT;
 
         var fieldsToInject = type
             .GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
@@ -259,13 +295,21 @@ public static unsafe partial class ClassInjector
             var fieldInfo = UnityVersionHandler.Wrap(il2cppFields + i * UnityVersionHandler.FieldInfoSize());
             fieldInfo.Name = Marshal.StringToCoTaskMemUTF8(fieldsToInject[i].Name);
             fieldInfo.Parent = classPointer.ClassPointer;
-            fieldInfo.Offset = fieldOffset;
 
             var fieldType = fieldsToInject[i].FieldType == typeof(Il2CppStringField)
                 ? typeof(string)
                 : fieldsToInject[i].FieldType.GenericTypeArguments[0];
             var fieldAttributes = fieldsToInject[i].Attributes;
             var fieldInfoClass = Il2CppClassPointerStore.GetNativeClassPointer(fieldType);
+            if (fieldInfoClass == IntPtr.Zero)
+                throw new Exception($"Type {fieldType} in {type}.{fieldsToInject[i].Name} doesn't exist in Il2Cpp");
+
+            var nativeFieldClass = UnityVersionHandler.Wrap((Il2CppClass*)fieldInfoClass);
+            var isValueType = IL2CPP.il2cpp_class_is_valuetype(fieldInfoClass);
+            uint alignment = (uint)IntPtr.Size;
+            var fieldSize = isValueType ? IL2CPP.il2cpp_class_value_size(fieldInfoClass, ref alignment) : IntPtr.Size;
+            classPointer.HasReferences |= !isValueType || nativeFieldClass.HasReferences;
+
             if (!_injectedFieldTypes.TryGetValue((fieldType, fieldAttributes), out var fieldTypePtr))
             {
                 var classType =
@@ -277,33 +321,22 @@ public static unsafe partial class ClassInjector
                 duplicatedType.Type = classType.Type;
                 duplicatedType.ByRef = classType.ByRef;
                 duplicatedType.Pinned = classType.Pinned;
+                duplicatedType.ValueType = classType.ValueType;
 
                 _injectedFieldTypes[(fieldType, fieldAttributes)] = duplicatedType.Pointer;
                 fieldTypePtr = duplicatedType.Pointer;
             }
 
             fieldInfo.Type = (Il2CppTypeStruct*)fieldTypePtr;
-            if (fieldInfoClass == IntPtr.Zero)
-                throw new Exception($"Type {fieldType} in {type}.{fieldsToInject[i].Name} doesn't exist in Il2Cpp");
-
-            if (IL2CPP.il2cpp_class_is_valuetype(fieldInfoClass))
-            {
-                uint _align = 0;
-                var fieldSize = IL2CPP.il2cpp_class_value_size(fieldInfoClass, ref _align);
-                fieldOffset += fieldSize;
-            }
-            else
-            {
-                fieldOffset += sizeof(Il2CppObject*);
-            }
+            fieldInfo.Offset = AlignOffset(fieldOffset, (int)alignment);
+            fieldOffset = fieldInfo.Offset + fieldSize;
         }
 
         classPointer.Fields = il2cppFields;
 
-        classPointer.InstanceSize = (uint)(fieldOffset + sizeof(InjectedClassData));
+        classPointer.InstanceSize = (uint)(AlignOffset(fieldOffset, IntPtr.Size) + sizeof(InjectedClassData));
         classPointer.ActualSize = classPointer.InstanceSize;
 
-        var eligibleMethods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Where(IsMethodEligible).ToArray();
         var methodsOffset = type.IsAbstract ? 1 : 2; // 1 is the finalizer, 1 is empty ctor
         var methodCount = methodsOffset + eligibleMethods.Length;
 
@@ -329,11 +362,9 @@ public static unsafe partial class ClassInjector
             infos[(methodInfo.Name, methodInfo.GetParameters().Length, methodInfo.IsGenericMethod)] = i + methodsOffset;
         }
 
-        var abstractMethods = eligibleMethods.Where(x => x.IsAbstract).ToArray();
-
         var vTablePointer = (VirtualInvokeData*)classPointer.VTable;
         var baseVTablePointer = (VirtualInvokeData*)baseClassPointer.VTable;
-        classPointer.VtableCount = (ushort)(baseClassPointer.VtableCount + interfaceFunctionCount + abstractMethods.Length);
+        classPointer.VtableCount = vtableCount;
 
         var extendsAbstract = baseClassPointer.Flags.HasFlag(Il2CppClassAttributes.TYPE_ATTRIBUTE_ABSTRACT);
         var abstractBaseMethods = new List<INativeMethodInfoStruct>();
@@ -437,18 +468,22 @@ public static unsafe partial class ClassInjector
 
             var monoMethodImplementation = type.GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, parameters);
 
-            if (monoMethodImplementation != null && monoMethodImplementation.IsAbstract)
-            {
-                continue;
-            }
-
-            var methodPointerArrayIndex = Array.IndexOf(eligibleMethods, monoMethodImplementation);
+            var methodPointerArrayIndex = monoMethodImplementation?.IsVirtual == true &&
+                                          monoMethodImplementation.GetBaseDefinition() != monoMethodImplementation
+                ? Array.IndexOf(eligibleMethods, monoMethodImplementation)
+                : -1;
             if (methodPointerArrayIndex >= 0)
             {
                 var method = UnityVersionHandler.Wrap(methodPointerArray[methodPointerArrayIndex + methodsOffset]);
+                if (method.Slot == ushort.MaxValue)
+                    method.Slot = (ushort)i;
                 vTablePointer[i].method = methodPointerArray[methodPointerArrayIndex + methodsOffset];
                 vTablePointer[i].methodPtr = method.MethodPointer;
             }
+
+            if (type.IsAbstract && vTablePointer[i].method != default &&
+                UnityVersionHandler.Wrap(vTablePointer[i].method).Flags.HasFlag(Il2CppMethodFlags.METHOD_ATTRIBUTE_ABSTRACT))
+                continue;
 
             if (vTablePointer[i].method == default || vTablePointer[i].methodPtr == IntPtr.Zero)
             {
@@ -469,7 +504,7 @@ public static unsafe partial class ClassInjector
                 if (!infos.TryGetValue((methodName, vTableMethod.ParametersCount, vTableMethod.IsGeneric),
                         out var methodIndex))
                 {
-                    ++index;
+                    vTablePointer[index++] = default;
                     continue;
                 }
 
@@ -503,20 +538,25 @@ public static unsafe partial class ClassInjector
                 offset = offsets[i - baseClassPointer.InterfaceOffsetsCount]
             };
 
-        for (var i = 0; i < abstractMethods.Length; i++)
+        foreach (var abstractMethod in newAbstractMethods)
         {
-            vTablePointer[index++] = default;
+            var method = methodPointerArray[Array.IndexOf(eligibleMethods, abstractMethod) + methodsOffset];
+            UnityVersionHandler.Wrap(method).Slot = (ushort)index;
+            vTablePointer[index++] = new VirtualInvokeData { method = method };
         }
 
-        var TypeHierarchyDepth = 1 + baseClassPointer.TypeHierarchyDepth;
-        classPointer.TypeHierarchyDepth = (byte)TypeHierarchyDepth;
-        classPointer.TypeHierarchy = (Il2CppClass**)Marshal.AllocHGlobal(TypeHierarchyDepth * IntPtr.Size);
-        for (var i = 0; i < TypeHierarchyDepth; i++)
+        var typeHierarchyDepth = checked((byte)(1 + baseClassPointer.TypeHierarchyDepth));
+        classPointer.TypeHierarchyDepth = typeHierarchyDepth;
+        classPointer.TypeHierarchy = (Il2CppClass**)Marshal.AllocHGlobal(typeHierarchyDepth * IntPtr.Size);
+        for (var i = 0; i < baseClassPointer.TypeHierarchyDepth; i++)
             classPointer.TypeHierarchy[i] = baseClassPointer.TypeHierarchy[i];
-        classPointer.TypeHierarchy[TypeHierarchyDepth - 1] = classPointer.ClassPointer;
+        classPointer.TypeHierarchy[typeHierarchyDepth - 1] = classPointer.ClassPointer;
 
         classPointer.ByValArg.Data =
             classPointer.ThisArg.Data = (IntPtr)InjectorHelpers.CreateClassToken(classPointer.Pointer);
+
+        if (nativeBaseConstructor != IntPtr.Zero)
+            NativeBaseConstructors[classPointer.Pointer] = nativeBaseConstructor;
 
         RuntimeSpecificsStore.SetClassInfo(classPointer.Pointer, true);
         Il2CppClassPointerStore.SetNativeClassPointer(type, classPointer.Pointer);
@@ -526,6 +566,8 @@ public static unsafe partial class ClassInjector
         if (options.LogSuccess)
             Logger.Instance.LogInformation("Registered mono type {Type} in il2cpp domain", type);
     }
+
+    private static int AlignOffset(int offset, int alignment) => (offset + alignment - 1) & -alignment;
 
     private static bool IsTypeSupported(Type type)
     {
@@ -725,6 +767,13 @@ public static unsafe partial class ClassInjector
 
         converted.Flags = Il2CppMethodFlags.METHOD_ATTRIBUTE_PUBLIC |
                           Il2CppMethodFlags.METHOD_ATTRIBUTE_HIDE_BY_SIG;
+
+        if (monoMethod.IsVirtual)
+            converted.Flags |= Il2CppMethodFlags.METHOD_ATTRIBUTE_VIRTUAL;
+        if (monoMethod.IsFinal)
+            converted.Flags |= Il2CppMethodFlags.METHOD_ATTRIBUTE_FINAL;
+        if (monoMethod.IsVirtual && monoMethod.GetBaseDefinition() == monoMethod)
+            converted.Flags |= Il2CppMethodFlags.METHOD_ATTRIBUTE_NEW_SLOT;
 
         if (monoMethod.IsAbstract)
         {
