@@ -79,6 +79,15 @@ var someInstance = new MyClass(pointer);
 
 * `[HideFromIl2Cpp]` can be used to prevent a method from being exposed to il2cpp
 
+The injector calls the nearest native base class's declared parameterless constructor, when present, on the same
+native object after associating its managed wrapper. This applies through multiple injected subclasses. Managed
+construction invokes it from `DerivedConstructorBody(this)`. Existing wrappers that already initialize native
+state can opt out with `new RegisterTypeOptions { CallNativeBaseConstructor = false }`. Wrapping an existing
+object with an `IntPtr` constructor only binds the wrapper to that object.
+
+Generated wrappers for virtual methods dispatch using the native object's actual type. A managed override that needs
+the native base implementation can invoke that declaration's method info directly using `il2cpp_runtime_invoke`.
+
 ## Caveats
 
 * Injected class instances are handled by IL2CPP garbage collection. This means that an object may be collected even if
@@ -102,9 +111,16 @@ class Injected: Il2CppSystem.Object {
 
 > TODO: Describe how field injection works based on [#24](https://github.com/BepInEx/Il2CppAssemblyUnhollower/pull/24)
 
+## Enum injection
+
+`EnumInjector.RegisterEnumInIl2Cpp<T>()` registers a managed enum in IL2CPP.
+`EnumInjector.InjectEnumValues<T>()` adds named constants to an existing IL2CPP enum. Pass regular numeric values.
+The injector encodes `int` and `uint` constants in the metadata format used by the active Unity version.
+Register constants during startup before game code enumerates the fields. Names must be unique within an enum.
+Multiple names may share a value.
+
 ## Current limitations
 
 * Not all members are exposed to Il2Cpp side - no properties, events or static methods will be visible to
   Il2Cpp reflection. Fields are exported, but the feature is fairly limited.
 * Only a limited set of types is supported for method signatures
- 
