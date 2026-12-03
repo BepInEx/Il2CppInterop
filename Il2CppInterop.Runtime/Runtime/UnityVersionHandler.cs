@@ -197,7 +197,7 @@ public static partial class UnityVersionHandler
         if (count < 0)
             throw new ArgumentOutOfRangeException(nameof(count));
         if (count == 0)
-            return [];
+            return new Il2CppParameterInfo*[0];
 
         var elementSize = ParameterInfoStructHandler.Size;
         var totalSize = checked(elementSize * count);
