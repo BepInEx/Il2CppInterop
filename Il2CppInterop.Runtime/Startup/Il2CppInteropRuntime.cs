@@ -1,4 +1,4 @@
-﻿using System;
+﻿using AssetRipper.Primitives;
 using Il2CppInterop.Common.Host;
 using Il2CppInterop.Common.XrefScans;
 using Il2CppInterop.Runtime.Injection;
@@ -9,7 +9,8 @@ namespace Il2CppInterop.Runtime.Startup;
 
 public record RuntimeConfiguration
 {
-    public Version UnityVersion { get; init; }
+    /// <summary>The full Unity version, including its release type and number.</summary>
+    public UnityVersion UnityVersion { get; init; }
     public IDetourProvider DetourProvider { get; init; }
 }
 
@@ -21,7 +22,7 @@ public sealed class Il2CppInteropRuntime : BaseHost
 
     public static Il2CppInteropRuntime Instance => GetInstance<Il2CppInteropRuntime>();
 
-    public Version UnityVersion { get; private init; }
+    public UnityVersion UnityVersion { get; private init; }
 
     public IDetourProvider DetourProvider { get; private init; }
 

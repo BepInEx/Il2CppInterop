@@ -4,7 +4,7 @@ namespace Il2CppInterop.Runtime.Runtime;
 
 public interface INativeStructHandler
 {
-    public int Size();
+    public int Size { get; }
 }
 
 public interface INativeStruct
