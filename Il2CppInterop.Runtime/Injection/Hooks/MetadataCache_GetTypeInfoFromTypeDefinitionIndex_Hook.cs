@@ -73,11 +73,13 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
                     getTypeInfoFromTypeDefinitionIndex = imageGetType;
                 }
                 else getTypeInfoFromTypeDefinitionIndex = imageGetTypeXrefs[0];
+
                 if ((getTypeInfoFromTypeDefinitionIndex.ToInt64() & 0xF) != 0)
                 {
                     Logger.Instance.LogTrace("Image::GetType xref wasn't aligned, attempting to resolve from icall");
                     return FindGetTypeInfoFromTypeDefinitionIndex(true);
                 }
+
                 if (imageGetTypeXrefs.Count() > 1 && UnityVersionHandler.IsMetadataV29OrHigher)
                 {
                     // (Kasuromi): metadata v29 introduces handles and adds extra calls, a check for unity versions might be necessary in the future
@@ -102,28 +104,35 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
                     {
                         // Two calls, second one (GetIndexForTypeDefinitionInternal) is inlined
                         getTypeInfoFromTypeDefinitionIndex = getTypeInfoFromHandleXrefs.Single();
+
                         // Xref scanner is sometimes confused about getTypeInfoFromHandle so we walk all the thunks until we hit the big method we need
                         while (XrefScannerLowLevel.JumpTargets(getTypeInfoFromTypeDefinitionIndex).ToArray().Length == 1)
                         {
-                            getTypeInfoFromTypeDefinitionIndex = XrefScannerLowLevel.JumpTargets(getTypeInfoFromTypeDefinitionIndex).Single();
+                            var newTarget = XrefScannerLowLevel.JumpTargets(getTypeInfoFromTypeDefinitionIndex).Single();
+                            if (newTarget == getTypeInfoFromTypeDefinitionIndex)
+                                break;
+                            getTypeInfoFromTypeDefinitionIndex = newTarget;
+                        }
+
+                        // On ELF builds (GCC), GetTypeInfoFromHandle stays a function of its own: it turns the handle
+                        // into an index and tail-jumps to GetTypeInfoFromTypeDefinitionIndex, once from each of its two
+                        // division paths (64-bit and 32-bit). Image::GetType then has that single callee, so it is what
+                        // was picked, and the detour got a handle where it expects an index. Follow such a relay, a
+                        // function whose jumps all go to one target, to that target. MSVC builds emit a single jump
+                        // and are left as they were.
+                        while (getTypeInfoFromTypeDefinitionIndex != IntPtr.Zero)
+                        {
+                            var targets = XrefScannerLowLevel.JumpTargets(getTypeInfoFromTypeDefinitionIndex).ToArray();
+                            if (targets.Length < 2 || targets.Distinct().Count() != 1) break;
+                            var newTarget = targets.FirstOrDefault(x => x != IntPtr.Zero && x != getTypeInfoFromTypeDefinitionIndex);
+                            if (newTarget == IntPtr.Zero)
+                                break;
+                            Logger.Instance.LogTrace("0x{From} only relays to 0x{To}, following it",
+                                getTypeInfoFromTypeDefinitionIndex.ToInt64().ToString("X2"), newTarget.ToInt64().ToString("X2"));
+                            getTypeInfoFromTypeDefinitionIndex = newTarget;
                         }
                     }
                 }
-            }
-
-            // On ELF builds (GCC), GetTypeInfoFromHandle stays a function of its own: it turns the handle
-            // into an index and tail-jumps to GetTypeInfoFromTypeDefinitionIndex, once from each of its two
-            // division paths (64-bit and 32-bit). Image::GetType then has that single callee, so it is what
-            // was picked, and the detour got a handle where it expects an index. Follow such a relay, a
-            // function whose jumps all go to one target, to that target. MSVC builds emit a single jump
-            // and are left as they were.
-            while (getTypeInfoFromTypeDefinitionIndex != IntPtr.Zero)
-            {
-                var targets = XrefScannerLowLevel.JumpTargets(getTypeInfoFromTypeDefinitionIndex).ToArray();
-                if (targets.Length < 2 || targets.Distinct().Count() != 1) break;
-                Logger.Instance.LogTrace("0x{From} only relays to 0x{To}, following it",
-                    getTypeInfoFromTypeDefinitionIndex.ToInt64().ToString("X2"), targets[0].ToInt64().ToString("X2"));
-                getTypeInfoFromTypeDefinitionIndex = targets[0];
             }
 
             return getTypeInfoFromTypeDefinitionIndex;
