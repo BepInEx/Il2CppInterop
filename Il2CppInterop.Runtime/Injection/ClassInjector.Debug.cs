@@ -55,8 +55,8 @@ public unsafe partial class ClassInjector
         Logger.Instance.LogDebug(" IsVtableInitialized = {IsVtableInitialized}", classStruct.IsVtableInitialized);
 
         var vtable = (VirtualInvokeData*)classStruct.VTable;
-        Logger.Instance.LogDebug(" VTable ({VtableCount}):", classStruct.VtableCount);
-        for (var i = 0; i < classStruct.VtableCount; i++)
+        Logger.Instance.LogDebug(" VTable ({VtableCount}):", classStruct.VTableCount);
+        for (var i = 0; i < classStruct.VTableCount; i++)
         {
             var virtualInvokeData = vtable![i];
             var methodName = virtualInvokeData.method == default ? "<null>" : Marshal.PtrToStringUTF8(UnityVersionHandler.Wrap(virtualInvokeData.method).Name);
@@ -83,7 +83,10 @@ public unsafe partial class ClassInjector
         Logger.Instance.LogDebug(" ImplementedInterfaces ({InterfaceCount}):", classStruct.InterfaceCount);
         for (var i = 0; i < classStruct.InterfaceCount; i++)
         {
-            var @interface = UnityVersionHandler.Wrap(classStruct.ImplementedInterfaces[i]);
+            var interfacePointer = classStruct.HasCombinedInterfaceData
+                ? classStruct.Interfaces[i].interfaceType
+                : classStruct.ImplementedInterfaces[i];
+            var @interface = UnityVersionHandler.Wrap(interfacePointer);
 
             Logger.Instance.LogDebug("  [{I}] {Name}", i, Marshal.PtrToStringUTF8(@interface.Name));
         }
@@ -91,10 +94,15 @@ public unsafe partial class ClassInjector
         Logger.Instance.LogDebug(" InterfaceOffsets ({InterfaceOffsetsCount}):", classStruct.InterfaceOffsetsCount);
         for (var i = 0; i < classStruct.InterfaceOffsetsCount; i++)
         {
-            var pair = classStruct.InterfaceOffsets[i];
-            var @interface = UnityVersionHandler.Wrap(pair.interfaceType);
+            var interfacePointer = classStruct.HasCombinedInterfaceData
+                ? classStruct.Interfaces[i].interfaceType
+                : classStruct.InterfaceOffsets[i].interfaceType;
+            var offset = classStruct.HasCombinedInterfaceData
+                ? classStruct.Interfaces[i].offset
+                : classStruct.InterfaceOffsets[i].offset;
+            var @interface = UnityVersionHandler.Wrap(interfacePointer);
 
-            Logger.Instance.LogDebug("  [{I}] {Offset} - {Name}", i, pair.offset, Marshal.PtrToStringUTF8(@interface.Name));
+            Logger.Instance.LogDebug("  [{I}] {Offset} - {Name}", i, offset, Marshal.PtrToStringUTF8(@interface.Name));
         }
 
         Logger.Instance.LogDebug(" TypeHierarchy ({TypeHierarchyDepth}):", classStruct.TypeHierarchyDepth);

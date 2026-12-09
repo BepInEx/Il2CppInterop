@@ -5,7 +5,6 @@ using Il2CppInterop;
 using Il2CppInterop.Common;
 using Il2CppInterop.Generator;
 using Il2CppInterop.Generator.Runners;
-using Il2CppInterop.StructGenerator;
 using Microsoft.Extensions.Logging;
 
 var command = new RootCommand { new Option<bool>("--verbose", "Produce more verbose output") };
@@ -95,26 +94,10 @@ deobfGenerateCommand.Handler = CommandHandler.Create((DeobfGenerateCommandOption
         .Run();
 });
 
-var wrapperCommand = new Command("wrapper-gen")
-{
-    new Option<DirectoryInfo>("--headers",
-        "Directory that contains libil2cpp headers. Directory must contains subdirectories named after libil2cpp version.")
-    {
-        IsRequired = true
-    }.ExistingOnly(),
-    new Option<DirectoryInfo>("--output", "Directory to write managed struct wrapper sources to") {IsRequired = true}
-};
-wrapperCommand.Description = "Tools for generating Il2Cpp struct wrappers from libi2lcpp source";
-wrapperCommand.Handler = CommandHandler.Create((WrapperCommandOptions opts) =>
-{
-    Il2CppStructWrapperGenerator.Generate(opts.Build());
-});
-
 deobfCommand.Add(deobfAnalyzeCommand);
 deobfCommand.Add(deobfGenerateCommand);
 command.Add(deobfCommand);
 command.Add(generateCommand);
-command.Add(wrapperCommand);
 
 return command.Invoke(args);
 
@@ -135,21 +118,6 @@ internal record BaseCmdOptions(bool Verbose)
         var logger = loggerFactory.CreateLogger("Il2CppInterop");
 
         return new CmdOptionsResult(new GeneratorOptions { Verbose = Verbose }, logger);
-    }
-}
-
-internal record WrapperCommandOptions(DirectoryInfo Headers, DirectoryInfo Output, bool Verbose)
-{
-    public virtual Il2CppStructWrapperGeneratorOptions Build()
-    {
-        var loggerFactory = LoggerFactory.Create(builder =>
-        {
-            builder
-                .AddFilter("Il2CppInterop", Verbose ? LogLevel.Trace : LogLevel.Information)
-                .AddSimpleConsole(opt => { opt.SingleLine = true; });
-        });
-        var logger = loggerFactory.CreateLogger("Il2CppInterop");
-        return new Il2CppStructWrapperGeneratorOptions(Headers.FullName, Output.FullName, logger);
     }
 }
 

@@ -250,7 +250,7 @@ public static unsafe partial class ClassInjector
         var newAbstractMethods = eligibleMethods
             .Where(method => method.IsAbstract && method.GetBaseDefinition() == method)
             .ToArray();
-        var vtableCount = checked((ushort)(baseClassPointer.VtableCount + interfaceFunctionCount +
+        var vtableCount = checked((ushort)(baseClassPointer.VTableCount + interfaceFunctionCount +
                                            newAbstractMethods.Length));
         var classPointer = UnityVersionHandler.NewClass(vtableCount);
 
@@ -364,7 +364,7 @@ public static unsafe partial class ClassInjector
 
         var vTablePointer = (VirtualInvokeData*)classPointer.VTable;
         var baseVTablePointer = (VirtualInvokeData*)baseClassPointer.VTable;
-        classPointer.VtableCount = vtableCount;
+        classPointer.VTableCount = vtableCount;
 
         var extendsAbstract = baseClassPointer.Flags.HasFlag(Il2CppClassAttributes.TYPE_ATTRIBUTE_ABSTRACT);
         var abstractBaseMethods = new List<INativeMethodInfoStruct>();
@@ -427,7 +427,7 @@ public static unsafe partial class ClassInjector
             return nativeMethodInfoStruct;
         }
 
-        for (var i = 0; i < baseClassPointer.VtableCount; i++)
+        for (var i = 0; i < baseClassPointer.VTableCount; i++)
         {
             vTablePointer[i] = baseVTablePointer[i];
 
@@ -493,7 +493,7 @@ public static unsafe partial class ClassInjector
 
         var offsets = new int[interfaces.Count];
 
-        var index = baseClassPointer.VtableCount;
+        var index = baseClassPointer.VTableCount;
         for (var i = 0; i < interfaces.Count; i++)
         {
             offsets[i] = index;
@@ -515,28 +515,34 @@ public static unsafe partial class ClassInjector
             }
         }
 
-        var interfaceCount = baseClassPointer.InterfaceCount + interfaces.Count;
-        classPointer.InterfaceCount = (ushort)interfaceCount;
-        classPointer.ImplementedInterfaces = (Il2CppClass**)Marshal.AllocHGlobal(interfaceCount * IntPtr.Size);
-        for (var i = 0; i < baseClassPointer.InterfaceCount; i++)
-            classPointer.ImplementedInterfaces[i] = baseClassPointer.ImplementedInterfaces[i];
-        for (int i = baseClassPointer.InterfaceCount; i < interfaceCount; i++)
-            classPointer.ImplementedInterfaces[i] = interfaces[i - baseClassPointer.InterfaceCount].ClassPointer;
+        if (classPointer.HasCombinedInterfaceData)
+        {
+            SetCombinedInterfaceData(classPointer, baseClassPointer, interfaces, offsets);
+        }
+        else
+        {
+            var interfaceCount = baseClassPointer.InterfaceCount + interfaces.Count;
+            classPointer.InterfaceCount = (ushort)interfaceCount;
+            classPointer.ImplementedInterfaces = (Il2CppClass**)Marshal.AllocHGlobal(interfaceCount * IntPtr.Size);
+            for (var i = 0; i < baseClassPointer.InterfaceCount; i++)
+                classPointer.ImplementedInterfaces[i] = baseClassPointer.ImplementedInterfaces[i];
+            for (var i = baseClassPointer.InterfaceCount; i < interfaceCount; i++)
+                classPointer.ImplementedInterfaces[i] = interfaces[i - baseClassPointer.InterfaceCount].ClassPointer;
 
-        var interfaceOffsetsCount = baseClassPointer.InterfaceOffsetsCount + interfaces.Count;
-        classPointer.InterfaceOffsetsCount = (ushort)interfaceOffsetsCount;
-        classPointer.InterfaceOffsets =
-            (Il2CppRuntimeInterfaceOffsetPair*)Marshal.AllocHGlobal(interfaceOffsetsCount *
-                                                                     Marshal
-                                                                         .SizeOf<Il2CppRuntimeInterfaceOffsetPair>());
-        for (var i = 0; i < baseClassPointer.InterfaceOffsetsCount; i++)
-            classPointer.InterfaceOffsets[i] = baseClassPointer.InterfaceOffsets[i];
-        for (int i = baseClassPointer.InterfaceOffsetsCount; i < interfaceOffsetsCount; i++)
-            classPointer.InterfaceOffsets[i] = new Il2CppRuntimeInterfaceOffsetPair
-            {
-                interfaceType = interfaces[i - baseClassPointer.InterfaceOffsetsCount].ClassPointer,
-                offset = offsets[i - baseClassPointer.InterfaceOffsetsCount]
-            };
+            var interfaceOffsetsCount = baseClassPointer.InterfaceOffsetsCount + interfaces.Count;
+            classPointer.InterfaceOffsetsCount = (ushort)interfaceOffsetsCount;
+            classPointer.InterfaceOffsets =
+                (Il2CppRuntimeInterfaceOffsetPair*)Marshal.AllocHGlobal(interfaceOffsetsCount *
+                                                                         Marshal.SizeOf<Il2CppRuntimeInterfaceOffsetPair>());
+            for (var i = 0; i < baseClassPointer.InterfaceOffsetsCount; i++)
+                classPointer.InterfaceOffsets[i] = baseClassPointer.InterfaceOffsets[i];
+            for (var i = baseClassPointer.InterfaceOffsetsCount; i < interfaceOffsetsCount; i++)
+                classPointer.InterfaceOffsets[i] = new Il2CppRuntimeInterfaceOffsetPair
+                {
+                    interfaceType = interfaces[i - baseClassPointer.InterfaceOffsetsCount].ClassPointer,
+                    offset = offsets[i - baseClassPointer.InterfaceOffsetsCount]
+                };
+        }
 
         foreach (var abstractMethod in newAbstractMethods)
         {
@@ -568,6 +574,58 @@ public static unsafe partial class ClassInjector
     }
 
     private static int AlignOffset(int offset, int alignment) => (offset + alignment - 1) & -alignment;
+
+    private static void SetCombinedInterfaceData(INativeClassStruct classPointer, INativeClassStruct baseClassPointer,
+        Il2CppInterfaceCollection interfaces, int[] offsets)
+    {
+        var entries = new List<Il2CppRuntimeInterfaceData>();
+
+        void Add(Il2CppClass* interfaceType, int offset, int depth)
+        {
+            var index = entries.FindIndex(entry => entry.interfaceType == interfaceType);
+            if (index < 0)
+                entries.Add(new Il2CppRuntimeInterfaceData { interfaceType = interfaceType, offset = offset, depth = depth });
+            else
+            {
+                var entry = entries[index];
+                if (offset >= 0)
+                    entry.offset = offset;
+                entry.depth = Math.Min(entry.depth, depth);
+                entries[index] = entry;
+            }
+        }
+
+        for (var i = 0; i < baseClassPointer.InterfaceOffsetsCount; i++)
+        {
+            var entry = baseClassPointer.Interfaces[i];
+            Add(entry.interfaceType, entry.offset, entry.depth + 1);
+        }
+        for (var i = 0; i < interfaces.Count; i++)
+            Add(interfaces[i].ClassPointer, offsets[i], 0);
+
+        var offsetCount = entries.Count;
+        for (var i = 0; i < baseClassPointer.InterfaceCount; i++)
+        {
+            var entry = baseClassPointer.Interfaces[i];
+            Add(entry.interfaceType, -1, entry.depth + 1);
+        }
+        foreach (var @interface in interfaces)
+        {
+            for (var i = 0; i < @interface.InterfaceCount; i++)
+            {
+                var entry = @interface.Interfaces[i];
+                Add(entry.interfaceType, -1, entry.depth + 1);
+            }
+        }
+
+        classPointer.InterfaceOffsetsCount = checked((ushort)offsetCount);
+        classPointer.InterfaceCount = checked((ushort)entries.Count);
+        var size = Math.Max(entries.Count, 1) * sizeof(Il2CppRuntimeInterfaceData);
+        classPointer.Interfaces = (Il2CppRuntimeInterfaceData*)Marshal.AllocHGlobal(size);
+        new Span<byte>(classPointer.Interfaces, size).Clear();
+        for (var i = 0; i < entries.Count; i++)
+            classPointer.Interfaces[i] = entries[i];
+    }
 
     private static bool IsTypeSupported(Type type)
     {
@@ -685,7 +743,7 @@ public static unsafe partial class ClassInjector
             {
                 var parameterInfo = parameters[i];
                 var param = UnityVersionHandler.Wrap(paramsArray[i]);
-                if (UnityVersionHandler.ParameterInfoHasNamePosToken())
+                if (param.HasNamePosToken)
                 {
                     param.Name = Marshal.StringToCoTaskMemUTF8(parameterInfo.Name);
                     param.Position = i;

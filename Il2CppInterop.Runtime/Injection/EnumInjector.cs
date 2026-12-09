@@ -255,7 +255,7 @@ public static unsafe class EnumInjector
 
         InjectorHelpers.ClassInit(baseEnum.ClassPointer);
 
-        var il2cppEnum = UnityVersionHandler.NewClass(baseEnum.VtableCount);
+        var il2cppEnum = UnityVersionHandler.NewClass(baseEnum.VTableCount);
         var elementClass =
             UnityVersionHandler.Wrap(
                 (Il2CppClass*)Il2CppClassPointerStore.GetNativeClassPointer(Enum.GetUnderlyingType(type)));
@@ -283,21 +283,36 @@ public static unsafe class EnumInjector
 
         // Has to be IL2CPP_TYPE_VALUETYPE because IL2CPP_TYPE_ENUM isn't used
         il2cppEnum.ThisArg.Type = il2cppEnum.ByValArg.Type = Il2CppTypeEnum.IL2CPP_TYPE_VALUETYPE;
-
         il2cppEnum.ThisArg.ValueType = il2cppEnum.ByValArg.ValueType = true;
         il2cppEnum.ThisArg.ByRef = true;
         il2cppEnum.Flags = (Il2CppClassAttributes)type.Attributes;
 
-        il2cppEnum.VtableCount = baseEnum.VtableCount;
+        il2cppEnum.VTableCount = baseEnum.VTableCount;
         var vtable = (VirtualInvokeData*)il2cppEnum.VTable;
         var baseVTable = (VirtualInvokeData*)baseEnum.VTable;
-        for (var i = 0; i < baseEnum.VtableCount; i++)
+        for (var i = 0; i < baseEnum.VTableCount; i++)
             vtable[i] = baseVTable[i];
 
-        il2cppEnum.InterfaceCount = baseEnum.InterfaceCount;
-        il2cppEnum.ImplementedInterfaces = baseEnum.ImplementedInterfaces;
-        il2cppEnum.InterfaceOffsetsCount = baseEnum.InterfaceOffsetsCount;
-        il2cppEnum.InterfaceOffsets = baseEnum.InterfaceOffsets;
+        if (il2cppEnum.HasCombinedInterfaceData)
+        {
+            il2cppEnum.InterfaceCount = baseEnum.InterfaceCount;
+            il2cppEnum.InterfaceOffsetsCount = baseEnum.InterfaceOffsetsCount;
+            var size = System.Math.Max((int)baseEnum.InterfaceCount, 1) * sizeof(Il2CppRuntimeInterfaceData);
+            il2cppEnum.Interfaces = (Il2CppRuntimeInterfaceData*)Marshal.AllocHGlobal(size);
+            new System.Span<byte>(il2cppEnum.Interfaces, size).Clear();
+            for (var i = 0; i < baseEnum.InterfaceCount; i++)
+            {
+                il2cppEnum.Interfaces[i] = baseEnum.Interfaces[i];
+                il2cppEnum.Interfaces[i].depth++;
+            }
+        }
+        else
+        {
+            il2cppEnum.InterfaceCount = baseEnum.InterfaceCount;
+            il2cppEnum.ImplementedInterfaces = baseEnum.ImplementedInterfaces;
+            il2cppEnum.InterfaceOffsetsCount = baseEnum.InterfaceOffsetsCount;
+            il2cppEnum.InterfaceOffsets = baseEnum.InterfaceOffsets;
+        }
 
         var constants = type.GetFields(BindingFlags.Public | BindingFlags.Static);
         il2cppEnum.FieldCount = checked((ushort)(constants.Length + 1)); // value__
