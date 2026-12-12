@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Iced.Intel;
@@ -211,11 +212,16 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
 
         public override IntPtr FindTargetMethod()
         {
+            // Signatures only match a function's first bytes, and IL2CPP-generated methods often start with the same
+            // bytes, so a signature can match a generated method first (#284). Hooking that method breaks it. Accept a
+            // match only if il2cpp_field_static_get_value reaches it through direct calls and jumps. The runtime calls
+            // generated methods only through function pointers, which this doesn't follow.
             // NOTE: In some cases this pointer will be MetadataCache::GetFieldDefaultValueForField due to Field::GetDefaultFieldValue being
             // inlined but we'll treat it the same even though it doesn't receive the type parameter the RDX register
             // doesn't get cleared so we still get the same parameters
+            var reachable = FindFunctionsReachableFromFieldStaticGetValue();
             var classGetDefaultFieldValue = s_Signatures
-                .Select(s => MemoryUtils.FindSignatureInModule(InjectorHelpers.Il2CppModule, s))
+                .Select(s => MemoryUtils.FindSignatureInModule(InjectorHelpers.Il2CppModule, s, reachable.Contains))
                 .FirstOrDefault(p => p != 0);
 
             if (classGetDefaultFieldValue == 0)
@@ -225,6 +231,25 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
             }
 
             return classGetDefaultFieldValue;
+        }
+
+        /// <summary>
+        /// Every function that il2cpp_field_static_get_value reaches through the direct calls and jumps that
+        /// <see cref="XrefScannerLowLevel.JumpTargets"/> reports. JumpTargets reads each function only up to its
+        /// first return.
+        /// </summary>
+        private static HashSet<nint> FindFunctionsReachableFromFieldStaticGetValue()
+        {
+            var export = InjectorHelpers.GetIl2CppExport(nameof(IL2CPP.il2cpp_field_static_get_value));
+            var reachable = new HashSet<nint> { export };
+            var pending = new Stack<nint>();
+            pending.Push(export);
+            while (pending.Count > 0)
+                foreach (var target in XrefScannerLowLevel.JumpTargets(pending.Pop()))
+                    if (reachable.Add(target))
+                        pending.Push(target);
+            Logger.Instance.LogTrace("{Count} functions are reachable from il2cpp_field_static_get_value", reachable.Count);
+            return reachable;
         }
     }
 }
