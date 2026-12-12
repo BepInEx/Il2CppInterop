@@ -10,8 +10,13 @@ namespace Il2CppInterop.Runtime;
 
 internal class MemoryUtils
 {
-    public static unsafe nint FindSignatureInModule(ProcessModule module, SignatureDefinition sigDef)
+    /// <param name="accept">Decides whether a match is used. For an xref signature it receives the jump target.</param>
+    public static unsafe nint FindSignatureInModule(ProcessModule module, SignatureDefinition sigDef,
+        Func<nint, bool>? accept = null)
     {
+        nint Resolve(nint match) => sigDef.xref ? XrefScannerLowLevel.JumpTargets(match).FirstOrDefault() : match;
+        Func<nint, bool>? acceptMatch = accept == null ? null : match => accept(Resolve(match));
+
         // On newer Unity (6000.x) the loaded GameAssembly maps some pages PAGE_NOACCESS / guard pages; the raw
         // linear byte walk in FindSignatureInBlock dereferences them and throws a fatal AccessViolationException.
         // Use VirtualQuery to enumerate the module's regions and scan only the readable committed ones, skipping
@@ -31,7 +36,7 @@ internal class MemoryUtils
                     (region.Protect & pageReadable) == 0)
                     continue;
                 ptr = FindSignatureInBlock((nint)region.BaseAddress, (long)region.RegionSize,
-                    sigDef.pattern, sigDef.mask, sigDef.offset);
+                    sigDef.pattern.ToCharArray(), sigDef.mask.ToCharArray(), sigDef.offset, acceptMatch);
                 if (ptr != 0)
                     break;
             }
@@ -39,12 +44,10 @@ internal class MemoryUtils
         else
         {
             ptr = FindSignatureInBlock(module.BaseAddress, module.ModuleMemorySize,
-                sigDef.pattern, sigDef.mask, sigDef.offset);
+                sigDef.pattern.ToCharArray(), sigDef.mask.ToCharArray(), sigDef.offset, acceptMatch);
         }
 
-        if (ptr != 0 && sigDef.xref)
-            ptr = XrefScannerLowLevel.JumpTargets(ptr).FirstOrDefault();
-        return ptr;
+        return ptr != 0 ? Resolve(ptr) : 0;
     }
 
     public static nint FindSignatureInBlock(nint block, long blockSize, string pattern, string mask, long sigOffset = 0)
@@ -53,7 +56,7 @@ internal class MemoryUtils
     }
 
     public static unsafe nint FindSignatureInBlock(nint block, long blockSize, char[] pattern, char[] mask,
-        long sigOffset = 0)
+        long sigOffset = 0, Func<nint, bool>? accept = null)
     {
         // Stop at blockSize - mask.Length so the inner read (block + address + mask.Length - 1) never passes the
         // end of this block. When the caller scans per-region (Unity 6 readable regions interleaved with guard /
@@ -69,7 +72,7 @@ internal class MemoryUtils
                     break;
                 }
 
-            if (found)
+            if (found && (accept == null || accept((nint)(address + block + sigOffset))))
                 return (nint)(address + block + sigOffset);
         }
 
