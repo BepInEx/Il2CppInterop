@@ -56,6 +56,12 @@ public class TranslatedMethodBody : MethodBodyBase
         var localVariableDictionary = new Dictionary<LocalVariable, LocalVariable>(originalMethodBody.LocalVariables.Count);
         foreach (var originalLocalVariable in originalMethodBody.LocalVariables)
         {
+            if (originalLocalVariable.Type is PinnedTypeAnalysisContext)
+            {
+                // Pinned byref locals can never be safely translated to Il2Cpp, since the Il2Cpp GC can move objects around in memory, and we have no way to pin them in Il2Cpp.
+                // Pinned object locals are not currently supported, but could be supported in the future using Il2CppInterop.Runtime.InteropTypes.PinnedObject<T>.
+                return false;
+            }
             var transferredType = replacementVisitor.Replace(originalLocalVariable.Type); // Convert to Il2Cpp types and swap out generic parameters for the correct ones
             var localType = byReference.MakeGenericInstanceType([transferredType]); // All locals are byref
             var translatedLocalVariable = new LocalVariable
