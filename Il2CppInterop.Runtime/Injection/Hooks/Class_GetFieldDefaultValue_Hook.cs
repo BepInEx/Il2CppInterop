@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
 using Iced.Intel;
@@ -211,11 +212,14 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
 
         public override IntPtr FindTargetMethod()
         {
+            // A signature can match an unrelated function first (#284). Accept only functions that
+            // il2cpp_field_static_get_value reaches.
             // NOTE: In some cases this pointer will be MetadataCache::GetFieldDefaultValueForField due to Field::GetDefaultFieldValue being
             // inlined but we'll treat it the same even though it doesn't receive the type parameter the RDX register
             // doesn't get cleared so we still get the same parameters
+            var reachable = FindFunctionsReachableFromFieldStaticGetValue();
             var classGetDefaultFieldValue = s_Signatures
-                .Select(s => MemoryUtils.FindSignatureInModule(InjectorHelpers.Il2CppModule, s))
+                .Select(s => MemoryUtils.FindSignatureInModule(InjectorHelpers.Il2CppModule, s, reachable.Contains))
                 .FirstOrDefault(p => p != 0);
 
             if (classGetDefaultFieldValue == 0)
@@ -225,6 +229,20 @@ namespace Il2CppInterop.Runtime.Injection.Hooks
             }
 
             return classGetDefaultFieldValue;
+        }
+
+        private static HashSet<nint> FindFunctionsReachableFromFieldStaticGetValue()
+        {
+            var export = InjectorHelpers.GetIl2CppExport(nameof(IL2CPP.il2cpp_field_static_get_value));
+            var reachable = new HashSet<nint> { export };
+            var pending = new Stack<nint>();
+            pending.Push(export);
+            while (pending.Count > 0)
+                foreach (var target in XrefScannerLowLevel.JumpTargets(pending.Pop()))
+                    if (reachable.Add(target))
+                        pending.Push(target);
+            Logger.Instance.LogTrace("{Count} functions are reachable from il2cpp_field_static_get_value", reachable.Count);
+            return reachable;
         }
     }
 }
