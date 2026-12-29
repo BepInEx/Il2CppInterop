@@ -97,11 +97,12 @@ public static class Il2CppGame
         new IndexerAttributeInjectionProcessingLayer(),
         new PointerConstructorProcessingLayer(),
         new Il2CppTypeConstraintProcessingLayer(),
+        new PrimitiveImplicitConversionProcessingLayer(),
+        new EnumProcessingLayer(),
+        new ConstantInitializationProcessingLayer(), // Must be before InitializationClassProcessingLayer, which registers enums with these values
         new InitializationClassProcessingLayer(),
         new MarshallingProcessingLayer(),
         new BoxingProcessingLayer(),
-        new PrimitiveImplicitConversionProcessingLayer(),
-        new EnumProcessingLayer(),
         new ObjectOverridesProcessingLayer(),
         new ObjectInternalsProcessingLayer(),
         new MemberAttributeProcessingLayer(),
@@ -116,7 +117,6 @@ public static class Il2CppGame
         new ByRefParameterOverloadProcessingLayer(),
         new UserFriendlyOverloadProcessingLayer(),
         new SystemInterfaceProcessingLayer(),
-        new ConstantInitializationProcessingLayer(),
         new StaticConstructorProcessingLayer(),
     ];
 }
