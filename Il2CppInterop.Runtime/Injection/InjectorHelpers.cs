@@ -67,6 +67,12 @@ namespace Il2CppInterop.Runtime.Injection
         private static readonly MetadataCache_GetTypeInfoFromTypeDefinitionIndex_Hook GetTypeInfoFromTypeDefinitionIndexHook = new();
         private static readonly Class_GetFieldDefaultValue_Hook GetFieldDefaultValueHook = new();
         private static readonly Class_FromIl2CppType_Hook FromIl2CppTypeHook = new();
+        private static readonly Lazy<GlobalMetadata_GetTypeNameInfoFromType_Hook> TypeNameInfoHook = new(() =>
+        {
+            var hook = new GlobalMetadata_GetTypeNameInfoFromType_Hook();
+            hook.ApplyHook();
+            return hook;
+        });
         private static readonly Class_FromName_Hook FromNameHook = new();
         internal static void Setup()
         {
@@ -79,6 +85,9 @@ namespace Il2CppInterop.Runtime.Injection
             GetFieldDefaultValueHook.ApplyHook();
             ClassInit ??= FindClassInit();
             FromIl2CppTypeHook.ApplyHook();
+            if (Il2CppInteropRuntime.Instance.UnityVersion is { Major: 6000, Minor: 6 } &&
+                OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+                _ = TypeNameInfoHook.Value;
             FromNameHook.ApplyHook();
         }
 
