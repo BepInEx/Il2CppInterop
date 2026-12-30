@@ -212,7 +212,7 @@ public static partial class Il2CppStructWrapperGenerator
                 };
                 var unityVersionHandlerFile = new CodeGenFile()
                 {
-                    Namespace = "Il2CppInterop.Runtime.Runtime",
+                    Namespace = "Il2CppInterop.Runtime.Structs",
                     Usings =
                     {
                         "AssetRipper.Primitives",
