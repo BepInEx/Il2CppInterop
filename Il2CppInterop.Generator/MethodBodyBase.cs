@@ -400,7 +400,7 @@ public abstract class MethodBodyBase
 
     private static StackType GetExactType(TypeAnalysisContext type, TypeReplacementVisitor visitor)
     {
-        var replacedType = visitor.Replace(type);
+        var replacedType = visitor.Replace(type).WithoutCustomModifiers;
         if (IsPointerType(replacedType))
         {
             return IntegerStackTypeNative.Instance;

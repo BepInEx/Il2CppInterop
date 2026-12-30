@@ -16,6 +16,7 @@ internal static class MonoIl2CppConversion
         // If the local variable is an Il2Cpp primitive (like Il2CppSystem.Int32), we need to convert it to the corresponding C# type.
         // If the local variable is an Il2Cpp enum, we need to convert it to the underlying C# primitive type.
 
+        il2CppType = il2CppType.WithoutCustomModifiers;
         if (IsIl2CppPrimitiveValueType(il2CppType))
         {
             var monoType = il2CppType.AppContext.Mscorlib.GetTypeByFullNameOrThrow($"System.{il2CppType.Name}");
@@ -47,6 +48,7 @@ internal static class MonoIl2CppConversion
     /// </remarks>
     public static bool AddMonoToIl2CppConversion(List<Instruction> instructions, TypeAnalysisContext il2CppType)
     {
+        il2CppType = il2CppType.WithoutCustomModifiers;
         if (IsIl2CppPrimitiveValueType(il2CppType))
         {
             var monoType = il2CppType.AppContext.Mscorlib.GetTypeByFullNameOrThrow($"System.{il2CppType.Name}");

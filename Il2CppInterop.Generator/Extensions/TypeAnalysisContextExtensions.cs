@@ -11,6 +11,23 @@ internal static class TypeAnalysisContextExtensions
         public bool IsModuleType => type.DeclaringType is null && string.IsNullOrEmpty(type.DefaultNamespace) && type.DefaultName == "<Module>";
         public bool IsPrivateImplementationDetailsType => type.DeclaringType is null && string.IsNullOrEmpty(type.DefaultNamespace) && type.DefaultName == "<PrivateImplementationDetails>";
         public bool HasGenericParameters => type.GenericParameters.Count > 0;
+
+        /// <summary>
+        /// The type without its custom modifiers, such as IsVolatile on a volatile field or InAttribute on a ref readonly return.
+        /// </summary>
+        public TypeAnalysisContext WithoutCustomModifiers
+        {
+            get
+            {
+                var result = type;
+                while (result is CustomModifierTypeAnalysisContext customModifierType)
+                {
+                    result = customModifierType.ElementType;
+                }
+                return result;
+            }
+        }
+
         public bool IsIl2CppPrimitive
         {
             get
